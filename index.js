@@ -373,80 +373,97 @@ const TICKET_TYPES = {
   famq:        { label: 'FamQ Ticket',        emoji: '💀', categoryId: TICKET_SUPPORT_FAMQ_CATEGORY_ID, prefix: 'famq',        color: 0xF1C40F },
 };
 
+// Text inside the Welcome box (1st message of every new ticket), per type.
+const TICKET_WELCOME_TEXT = {
+  support: user =>
+    `Welcome, ${user}! Thanks for reaching out to **Vicious FamQ Support Management**.\n\n` +
+    'Please describe your issue in as much detail as you can — screenshots or clips help a lot.\n\n' +
+    'A member of our support management team will be with you shortly. We appreciate your patience! 🙏',
+
+  famq: user =>
+    `Welcome, ${user}! Thanks for your interest in joining **Vicious FamQ**. 💀\n\n` +
+    'Please read the rules below and let us know if you agree to follow them.\n\n' +
+    'A member of our team will be with you shortly. We appreciate your patience! 🙏',
+
+  partnership: user =>
+    `Welcome, ${user}! Thanks for your interest in partnering with **Vicious FamQ**. 🤝\n\n` +
+    'Please read the requirements below and send us your server details here.\n\n' +
+    'A member of our team will be with you shortly. We appreciate your patience! 🙏',
+};
+
 // Sent automatically (tagging whoever opened it) as the 2nd message inside every
-// new ticket — one text per ticket type.
+// new ticket — written TO the member who opened the ticket, one text per type.
 const TICKET_GUIDE_MESSAGES = {
   famq: `# FamQ Rules🚬
+
+Please read our rules carefully 👇
 
 1. Use Our **FAMQ name in-game**✨.
 2. Use our **Vicious Intro** in your YT montage/videos. ( If u Not making Then NP All Good 😊)
 3. **No cheats nd  No cheats promotion❌.**
-4. **Stay chill, enjoy, and keep the vibes good**.❤️`,
+4. **Stay chill, enjoy, and keep the vibes good**.❤️
+
+If you agree to follow all of these rules, let us know here and we will accept you ✅`,
 
   partnership: `# **🤝 FamQ Partnership Ticket Guidelines**
 
-**1. Check the Server First**
+Thanks for your interest in partnering with **Vicious FamQ**! 🙏
+If you meet all the requirements below, **we will accept your partnership** ✅
 
-* When someone opens a **Partnership ticket**, check what their server is about.
+**1. Server Check**
+
+* Our team will check what your server is about (we may join it from another account to take a look).
 * We currently accept partners with **60–70+ members**.
-* If u are interested, Join There Server from Ur**other Discord account** if U don't want to use Ur main account.
 
-**2. Check Their Content**
+**2. Server Content**
 
-* Make sure their server is related to **FiveM, FamQ, Modz, or FiveM Grand Roleplay**.
-* While checking their server, make sure they aren't promoting anything **illegal or against our rules**.
-* 🚫 If illegal content is found → **Reject the partnership**.
-* If the server isn't related to **FiveM / FamQ / Modz**, let them know that we currently only accept those types of servers.
+* Your server must be related to **FiveM, FamQ, Modz, or FiveM Grand Roleplay**.
+* Your server must not promote anything **illegal or against our rules**.
+* 🚫 If illegal content is found → **the partnership will be rejected**.
+* If your server isn't related to **FiveM / FamQ / Modz**, sorry — we currently only accept those types of servers.
 
-**3. Partnership Requirements**
+**3. Partnership Template**
 
-* If they meet all requirements, Send them **partnership template**. https://discord.com/channels/1455418520501227558/1525862695234965656
-* You can also tell them:
-
-  > “You can copy our partnership template from https://discord.com/channels/1455418520501227558/1525862695234965656 and post it in Ticket.”
+* If you meet all the requirements, copy our **partnership template** from https://discord.com/channels/1455418520501227558/1525862695234965656 and post it here in the ticket.
 
 **4. Verification**
 
-* Once they've posted it, ask them to send a **screenshot/proof** in the ticket.
-* Send the template + proof in **crew chat** and tag any **Black Hand** member:
+* Once you've posted it, send a **screenshot/proof** here in the ticket.
+* We will then send your template + proof to our crew, and a **Black Hand** member will handle posting the partnership.`,
 
-* They will handle posting the partnership.`,
+  support: `# **📋 Support Ticket Guidelines**
 
-  support: `# **📋 Staff Ticket Guidelines**
-
-**Hey guys, just a few things to keep in mind when handling tickets:**
+**Hey! Thanks for opening a ticket — here's how we'll help you:**
 
 **1. Channel-Related Questions**
 
-* If someone opens a ticket regarding any channel-related issue, guide them nd tag https://discord.com/channels/1455418520501227558/1554443059138404434 **Politely and in a friendly Way❤️**.
-* Try to understand their issue and help them as much as you can.
+* If your ticket is about any channel-related issue, we will guide you politely and in a friendly way❤️ — please also check https://discord.com/channels/1455418520501227558/1554443059138404434
+* Tell us your issue clearly and we'll help you as much as we can.
 
 **2. Small Issues / General Help**
 
-* If they need help finding something, have a small issue, or are confused about something, assist them properly😄.
+* If you need help finding something, have a small issue, or are confused about something, just tell us and we'll assist you properly😄.
 * For example: **Verification problems, finding channels, basic server help, etc.**
 
 **3. Verification Issues**
 
-* If someone is having a simple verification issue, you can **manually give them the Verification role** when appropriate.
-* After helping them, say:
-  **“Thanks for your feedback! We’ll look into it and fix the issue soon📝.”**
+* If you have a simple verification issue, we can **manually give you the Verification role** when appropriate.
+* After helping you, we'll look into the problem and fix it soon📝.
 
-**4. Check Before Closing**
+**4. Before We Close**
 
-* After resolving their issue, tag them and ask:
-  **“Is there anything else we can help you with?”**
-* If they don't respond after a reasonable amount of time, you can **close the ticket, create/save the transcript, and delete the ticket**.⚜️
+* After your issue is resolved, we'll ask: **“Is there anything else we can help you with?”**
+* If we don't hear back after a reasonable amount of time, the ticket will be **closed and the transcript saved**.⚜️
 
-**5. When to Tag <@1248281361534685245>**
+**5. Technical Problems**
 
-Please tag **<@1248281361534685245>** if the issue requires a technical fix, such as: ⚒️
+If your issue needs a technical fix, our team will tag <@1248281361534685245> to handle it ⚒️, for example:
 
 * 🤖 Verification bot issues
 * 🎫 FamQ ticket system issues
 * 🆘 Support ticket problems
 * 🤝 Partnership ticket issues
-* Any other **bot/system-related problems** that you can't fix yourself`,
+* Any other **bot/system-related problems** that our team can't fix directly`,
 };
 
 function buildTicketPanelContainer() {
@@ -678,9 +695,7 @@ async function createTicketChannel(interaction, typeKey) {
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(`${interaction.user} • <@&${TICKET_STAFF_ROLE_ID}>`))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${type.emoji} ${type.label}`))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(
-      `Welcome, ${interaction.user}! Thanks for reaching out to **Vicious FamQ Support Management**.\n\n` +
-      'Please describe your issue in as much detail as you can — screenshots or clips help a lot.\n\n' +
-      'A member of our support management team will be with you shortly. We appreciate your patience! 🙏',
+      (TICKET_WELCOME_TEXT[typeKey] || TICKET_WELCOME_TEXT.support)(interaction.user),
     ));
 
   const closeRow = new ActionRowBuilder().addComponents(
