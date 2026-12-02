@@ -253,6 +253,64 @@ client.once(Events.ClientReady, async () => {
 });
 
 // =========================================
+// ✅ NO-DUPLICATE HELPERS (panels must never be re-posted on restart)
+// =========================================
+// The "ensure…" functions below used to trust ONLY the message IDs saved in
+// anticheat.json. When Railway redeploys without a Volume, that file is wiped,
+// the IDs are lost, and every panel got posted again. They now fall back to
+// looking through the channel for the bot's OWN existing message.
+
+// True if the message (or anything nested inside its containers/rows) has a
+// button with one of these custom IDs.
+function messageHasButton(message, customIds) {
+  const ids = [].concat(customIds);
+  const walk = comps => (comps || []).some(c => ids.includes(c.customId) || walk(c.components));
+  return walk(message.components);
+}
+
+// All text of a message: plain content + text inside containers.
+function messageText(message) {
+  const out = [message.content || ''];
+  const walk = comps => { for (const c of comps || []) { if (c.content) out.push(c.content); walk(c.components); } };
+  walk(message.components);
+  return out.join('\n');
+}
+
+// Finds this bot's existing message: first by the saved ID, otherwise by
+// scanning the channel's last ~500 messages for one the bot wrote that
+// `matches(message)`. Returns null ONLY when it is really not there.
+// Any other failure (network hiccup, rate limit, missing permission) THROWS,
+// so the caller skips posting instead of wrongly creating a duplicate.
+async function findOwnMessage(channel, savedId, matches) {
+  if (savedId) {
+    try {
+      const m = await channel.messages.fetch(savedId);
+      if (m.author?.id === client.user.id) return m;
+    } catch (err) {
+      if (err.code !== 10008) throw err; // 10008 = Unknown Message (really deleted)
+    }
+  }
+
+  let before;
+  for (let page = 0; page < 5; page++) {
+    const batch = await channel.messages.fetch({ limit: 100, ...(before ? { before } : {}) });
+    if (!batch.size) break;
+    const hit = batch.find(m => m.author?.id === client.user.id && matches(m));
+    if (hit) return hit;
+    if (batch.size < 100) break;
+    before = [...batch.values()].reduce((a, b) => (a.createdTimestamp < b.createdTimestamp ? a : b)).id;
+  }
+  return null;
+}
+
+function rememberMessageId(key, id) {
+  if (acDB[key] !== id) {
+    acDB[key] = id;
+    saveAntiCheatDB();
+  }
+}
+
+// =========================================
 // ✅ VERIFY SYSTEM — private button click grants the access role
 // =========================================
 // Uses a button instead of a reaction so nobody can see who — or how many
@@ -282,20 +340,19 @@ async function ensureVerifyMessage() {
     // duplicate every time the bot comes back online — but if it's still the
     // old reaction-only version (no button), upgrade it in place and strip
     // the old reactions instead of leaving it as-is.
-    if (acDB.verifyMessageId) {
-      const existing = await channel.messages.fetch(acDB.verifyMessageId).catch(() => null);
-      if (existing) {
-        const hasVerifyButton = existing.components?.some(
-          row => row.components?.some(c => c.customId === 'verify_button'),
-        );
-        if (!hasVerifyButton) {
-          await existing.edit({ components: [container, buttonRow], flags: MessageFlags.IsComponentsV2 }).catch(err => {
-            console.error('❌ Verify message upgrade failed:', err);
-          });
-          await existing.reactions.removeAll().catch(() => {});
-        }
-        return;
+    const existing = await findOwnMessage(
+      channel, acDB.verifyMessageId,
+      m => messageHasButton(m, 'verify_button') || messageText(m).includes('Verify to Enter'),
+    );
+    if (existing) {
+      rememberMessageId('verifyMessageId', existing.id);
+      if (!messageHasButton(existing, 'verify_button')) {
+        await existing.edit({ components: [container, buttonRow], flags: MessageFlags.IsComponentsV2 }).catch(err => {
+          console.error('❌ Verify message upgrade failed:', err);
+        });
+        await existing.reactions.removeAll().catch(() => {});
       }
+      return;
     }
 
     const sent = await channel.send({ components: [container, buttonRow], flags: MessageFlags.IsComponentsV2 });
@@ -314,6 +371,82 @@ const TICKET_TYPES = {
   partnership: { label: 'Partnership Ticket', emoji: '🤝', categoryId: TICKET_PARTNERSHIP_CATEGORY_ID, prefix: 'partnership', color: 0x3498DB },
   support:     { label: 'Support Ticket',     emoji: '🛠️', categoryId: TICKET_SUPPORT_FAMQ_CATEGORY_ID, prefix: 'support',     color: 0x2ECC71 },
   famq:        { label: 'FamQ Ticket',        emoji: '💀', categoryId: TICKET_SUPPORT_FAMQ_CATEGORY_ID, prefix: 'famq',        color: 0xF1C40F },
+};
+
+// Sent automatically (tagging whoever opened it) as the 2nd message inside every
+// new ticket — one text per ticket type.
+const TICKET_GUIDE_MESSAGES = {
+  famq: `# FamQ Rules🚬
+
+1. Use Our **FAMQ name in-game**✨.
+2. Use our **Vicious Intro** in your YT montage/videos. ( If u Not making Then NP All Good 😊)
+3. **No cheats nd  No cheats promotion❌.**
+4. **Stay chill, enjoy, and keep the vibes good**.❤️`,
+
+  partnership: `# **🤝 FamQ Partnership Ticket Guidelines**
+
+**1. Check the Server First**
+
+* When someone opens a **Partnership ticket**, check what their server is about.
+* We currently accept partners with **60–70+ members**.
+* If u are interested, Join There Server from Ur**other Discord account** if U don't want to use Ur main account.
+
+**2. Check Their Content**
+
+* Make sure their server is related to **FiveM, FamQ, Modz, or FiveM Grand Roleplay**.
+* While checking their server, make sure they aren't promoting anything **illegal or against our rules**.
+* 🚫 If illegal content is found → **Reject the partnership**.
+* If the server isn't related to **FiveM / FamQ / Modz**, let them know that we currently only accept those types of servers.
+
+**3. Partnership Requirements**
+
+* If they meet all requirements, Send them **partnership template**. https://discord.com/channels/1455418520501227558/1525862695234965656
+* You can also tell them:
+
+  > “You can copy our partnership template from https://discord.com/channels/1455418520501227558/1525862695234965656 and post it in Ticket.”
+
+**4. Verification**
+
+* Once they've posted it, ask them to send a **screenshot/proof** in the ticket.
+* Send the template + proof in **crew chat** and tag any **Black Hand** member:
+
+* They will handle posting the partnership.`,
+
+  support: `# **📋 Staff Ticket Guidelines**
+
+**Hey guys, just a few things to keep in mind when handling tickets:**
+
+**1. Channel-Related Questions**
+
+* If someone opens a ticket regarding any channel-related issue, guide them nd tag https://discord.com/channels/1455418520501227558/1554443059138404434 **Politely and in a friendly Way❤️**.
+* Try to understand their issue and help them as much as you can.
+
+**2. Small Issues / General Help**
+
+* If they need help finding something, have a small issue, or are confused about something, assist them properly😄.
+* For example: **Verification problems, finding channels, basic server help, etc.**
+
+**3. Verification Issues**
+
+* If someone is having a simple verification issue, you can **manually give them the Verification role** when appropriate.
+* After helping them, say:
+  **“Thanks for your feedback! We’ll look into it and fix the issue soon📝.”**
+
+**4. Check Before Closing**
+
+* After resolving their issue, tag them and ask:
+  **“Is there anything else we can help you with?”**
+* If they don't respond after a reasonable amount of time, you can **close the ticket, create/save the transcript, and delete the ticket**.⚜️
+
+**5. When to Tag <@1248281361534685245>**
+
+Please tag **<@1248281361534685245>** if the issue requires a technical fix, such as: ⚒️
+
+* 🤖 Verification bot issues
+* 🎫 FamQ ticket system issues
+* 🆘 Support ticket problems
+* 🤝 Partnership ticket issues
+* Any other **bot/system-related problems** that you can't fix yourself`,
 };
 
 function buildTicketPanelContainer() {
@@ -347,17 +480,19 @@ async function ensureTicketPanelMessage() {
   try {
     const channel = await client.channels.fetch(TICKET_PANEL_CHANNEL_ID);
 
-    if (acDB.ticketPanelMessageId) {
-      const existing = await channel.messages.fetch(acDB.ticketPanelMessageId).catch(() => null);
-      if (existing) {
-        if (panelHasButton(existing, 'ticket_open_partnership')) {
-          await existing.edit({
-            components: [buildTicketPanelContainer(), buildTicketPanelButtonRow()],
-            flags: MessageFlags.IsComponentsV2,
-          }).catch(err => console.error('❌ Ticket panel upgrade failed:', err));
-        }
-        return;
+    const existing = await findOwnMessage(
+      channel, acDB.ticketPanelMessageId,
+      m => messageHasButton(m, ['ticket_open_support', 'ticket_open_famq', 'ticket_open_partnership']),
+    );
+    if (existing) {
+      rememberMessageId('ticketPanelMessageId', existing.id);
+      if (panelHasButton(existing, 'ticket_open_partnership')) {
+        await existing.edit({
+          components: [buildTicketPanelContainer(), buildTicketPanelButtonRow()],
+          flags: MessageFlags.IsComponentsV2,
+        }).catch(err => console.error('❌ Ticket panel upgrade failed:', err));
       }
+      return;
     }
 
     const sent = await channel.send({
@@ -397,20 +532,20 @@ async function ensurePartnershipPanelMessage() {
   try {
     const channel = await client.channels.fetch(TICKET_PARTNERSHIP_PANEL_CHANNEL_ID);
 
-    if (acDB.partnershipPanelMessageId) {
-      const existing = await channel.messages.fetch(acDB.partnershipPanelMessageId).catch(() => null);
-      if (existing) {
-        const stillHasRoleTag = existing.components?.some(
-          comp => comp.components?.some(c => c.content?.includes(`<@&${TICKET_STAFF_ROLE_ID}>`)),
-        );
-        if (stillHasRoleTag) {
-          await existing.edit({
-            components: [buildPartnershipPanelContainer(), buildPartnershipPanelButtonRow()],
-            flags: MessageFlags.IsComponentsV2,
-          }).catch(err => console.error('❌ Partnership panel upgrade failed:', err));
-        }
-        return;
+    const existing = await findOwnMessage(
+      channel, acDB.partnershipPanelMessageId,
+      m => messageHasButton(m, 'ticket_open_partnership') || messageText(m).includes('Vicious FamQ Partnerships'),
+    );
+    if (existing) {
+      rememberMessageId('partnershipPanelMessageId', existing.id);
+      const stillHasRoleTag = messageText(existing).includes(`<@&${TICKET_STAFF_ROLE_ID}>`);
+      if (stillHasRoleTag) {
+        await existing.edit({
+          components: [buildPartnershipPanelContainer(), buildPartnershipPanelButtonRow()],
+          flags: MessageFlags.IsComponentsV2,
+        }).catch(err => console.error('❌ Partnership panel upgrade failed:', err));
       }
+      return;
     }
 
     const sent = await channel.send({
@@ -562,6 +697,18 @@ async function createTicketChannel(interaction, typeKey) {
     allowedMentions: { users: [interaction.user.id], roles: [TICKET_STAFF_ROLE_ID] },
   });
 
+  // 2nd message: the guide for this ticket type, tagging whoever opened it.
+  // allowedMentions is limited to the opener on purpose — the guide text
+  // itself contains a user tag (technical person) that must NOT ping on
+  // every single ticket.
+  const guide = TICKET_GUIDE_MESSAGES[typeKey];
+  if (guide) {
+    await ticketChannel.send({
+      content: `${interaction.user}\n${guide}`,
+      allowedMentions: { users: [interaction.user.id] },
+    }).catch(err => console.error('❌ Ticket guide message failed:', err));
+  }
+
   return interaction.editReply({ content: `✅ Your ticket has been created: ${ticketChannel}` });
 }
 
@@ -689,15 +836,95 @@ function buildUploadContent({ name, link, password, preview, filepath }) {
     `**Password:** ${password}`,
   );
 
-  // A URL on its own line makes Discord auto-generate a real video preview
-  // card underneath — the "Preview:" label doesn't break that, Discord still
-  // detects and embeds the URL wherever it appears in the line.
+  // Shown as a plain clickable link inside the box. (Discord does not build
+  // video preview cards for links inside this kind of message.)
   if (preview) {
     lines.push('', '', `**Preview:** ${preview}`);
   }
 
-  lines.push('', `-# Uploaded by ${UPLOADER_TAG}`);
   return lines.join('\n');
+}
+
+// ---- Upload post = one boxed container (like the Team-Panel.com posts) ----
+//   [ title / File Path / Link / Password / Preview ]
+//   ───────────────
+//   [ screenshots gallery ]            <- only if screenshots were attached
+//   ───────────────
+//   -# Uploaded by Vicious FamQ
+// + a "Download" link button under the box.
+const UPLOAD_ACCENT_COLOR = 0x5865F2;
+
+// Returns a usable absolute URL, or null. Discord rejects the WHOLE message if
+// a link button's URL is invalid or longer than 512 chars, so check first.
+function toValidUrl(raw) {
+  let u = String(raw || '').trim();
+  if (!u) return null;
+  if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
+  if (u.length > 512) return null;
+  try { new URL(u); } catch { return null; }
+  return u;
+}
+
+const IMAGE_EXT_BY_TYPE = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' };
+
+function isImageAttachment(att) {
+  return !!att.contentType?.startsWith('image/') || (!att.contentType && /\.(png|jpe?g|gif|webp)$/i.test(att.name || ''));
+}
+
+function buildUploadPayload({ name, link, password, preview, filepath, screenshots }) {
+  const notes = [];
+
+  // Only images can go in the gallery. Anything else is skipped (with a note)
+  // rather than letting Discord reject the whole post.
+  const files = [];
+  for (const s of screenshots) {
+    if (!isImageAttachment(s)) {
+      notes.push(`⚠️ Skipped \`${s.name}\` — only images can go in the preview box.`);
+      continue;
+    }
+    // Unique, URL-safe names so two screenshots both called "image.png" (or
+    // names with spaces/symbols) can never clash inside attachment://.
+    const ext = IMAGE_EXT_BY_TYPE[s.contentType] || (path.extname(s.name || '').match(/^\.[a-z0-9]{1,5}$/i) ? path.extname(s.name).toLowerCase() : '.png');
+    files.push({ attachment: s.url, name: `screenshot${files.length + 1}${ext}` });
+  }
+
+  const downloadUrl = toValidUrl(link);
+  if (!downloadUrl) {
+    notes.push('⚠️ The download link isn\'t a valid URL (or is over 512 characters), so the Download button was left out.');
+  }
+
+  const container = new ContainerBuilder()
+    .setAccentColor(UPLOAD_ACCENT_COLOR)
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(buildUploadContent({ name, link: downloadUrl || link, password, preview, filepath })),
+    );
+
+  if (files.length) {
+    container
+      .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+      .addMediaGalleryComponents(
+        new MediaGalleryBuilder().addItems(
+          files.map(f => new MediaGalleryItemBuilder().setURL(`attachment://${f.name}`)),
+        ),
+      );
+  }
+
+  container
+    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# Uploaded by ${UPLOADER_TAG}`));
+
+  const components = [container];
+  if (downloadUrl) {
+    components.push(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setLabel('Download').setStyle(ButtonStyle.Link).setURL(downloadUrl),
+      ),
+    );
+  }
+
+  const payload = { components, flags: MessageFlags.IsComponentsV2 };
+  if (files.length) payload.files = files;
+  return { payload, notes };
 }
 
 // =========================================
@@ -967,9 +1194,13 @@ async function ensureSpamProtectionNotice() {
     if (!channel || !channel.isTextBased()) return;
 
     const noticeText = '# DO NOT SEND MESSAGES IN THIS CHANNEL\n- This channel is used to catch spam bots. Any messages sent here will result in a timeout.';
-    if (acDB.spamProtectionNoticeMessageId) {
-      const existing = await channel.messages.fetch(acDB.spamProtectionNoticeMessageId).catch(() => null);
-      if (existing) return;
+    const existing = await findOwnMessage(
+      channel, acDB.spamProtectionNoticeMessageId,
+      m => (m.content || '').includes('DO NOT SEND MESSAGES IN THIS CHANNEL'),
+    );
+    if (existing) {
+      rememberMessageId('spamProtectionNoticeMessageId', existing.id);
+      return;
     }
 
     const sent = await channel.send({ content: noticeText, allowedMentions: { parse: [] } });
@@ -1837,6 +2068,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return interaction.reply({ content: `✅ Giveaway started in <#${GIVEAWAY_CHANNEL_ID}>!`, ephemeral: true });
     }
 
+    // Acknowledge instantly — downloading and re-uploading up to 5 screenshots
+    // can take longer than Discord's 3-second window, which used to cause
+    // "Unknown interaction" errors.
+    await interaction.deferReply({ ephemeral: true });
+
     const name = interaction.options.getString('name');
     const filepath = interaction.options.getString('filepath');
     const link = interaction.options.getString('link');
@@ -1850,15 +2086,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
     const targetChannelId = COMMAND_CHANNEL_MAP[interaction.commandName];
     const targetChannel = await client.channels.fetch(targetChannelId);
 
-    const payload = { content: buildUploadContent({ name, link, password, preview, filepath }) };
-    // Re-attach every uploaded screenshot so each renders as its own image
-    // card, in addition to (or instead of) the auto-embedded video-link preview.
-    if (screenshots.length) {
-      payload.files = screenshots.map(s => ({ attachment: s.url, name: s.name }));
-    }
-
+    const { payload, notes } = buildUploadPayload({ name, link, password, preview, filepath, screenshots });
     await targetChannel.send(payload);
-    return interaction.reply({ content: `✅ Posted in <#${targetChannelId}>!`, ephemeral: true });
+
+    return interaction.editReply({
+      content: `✅ Posted in <#${targetChannelId}>!${notes.length ? `\n\n${notes.join('\n')}` : ''}`,
+    });
   } catch (err) {
     console.error('❌ Command failed:', err);
     const payload = { content: '❌ Something went wrong — check the bot\'s permissions in that channel.', ephemeral: true };
